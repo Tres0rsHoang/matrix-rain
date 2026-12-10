@@ -1,0 +1,7 @@
+{
+  "name": "matrix-rain",
+  "owner": { "name": "hqbao202" },
+  "plugins": [
+    { "name": "matrix-rain", "source": "./", "description": "Hacker look for the Claude app: phosphor-green on black with falling code streams behind the chat" }
+  ]
+}

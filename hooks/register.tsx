@@ -13,8 +13,8 @@ const { theme, problems } = makeColors({
       anchors: {
         'surface-0': '#030805',
         'surface-1': '#06100a',
-        'surface-2': '#09160d',
-        'surface-3': '#0c1b10',
+        'surface-2': '#0c2013',
+        'surface-3': '#0e2416',
         'text-primary': '#c9ffd4',
         'text-secondary': '#8fe6a2',
         'text-muted': '#5fb874',
@@ -25,11 +25,10 @@ const { theme, problems } = makeColors({
 })
 
 // ---------- Scene ----------
-// This SVG is the still frame the app shows first (and alone under Reduce
-// Motion or on mobile). The shader in rain.ts then slides each of its glyph
-// columns down, so the first moving frame is this picture exactly.
-// Keep W, H, COL and hash() in step with rain.ts, and keep the ground flat:
-// anything behind the glyphs slides with its column.
+// The rain is plain CSS animation inside the SVG: each glyph column slides
+// down at its own speed and wraps. No shader, so it moves from the first frame
+// with no wait for a GPU pass to start. Under Reduce Motion the app strips the
+// animation and the columns rest where they are drawn.
 
 const W = 1600
 const H = 1000
@@ -46,8 +45,7 @@ const rand = (): number => {
 }
 const pick = (): string => GLYPHS[Math.floor(rand() * GLYPHS.length)] ?? '0'
 
-// The same integer hash as rain.ts, so a column's depth (and so its speed
-// there) agrees on both sides.
+// A small integer hash: each column's depth (size, brightness, speed).
 function hash(a: number, b: number): number {
   let h = (Math.imul(a | 0, 374761393) + Math.imul(b | 0, 668265263)) | 0
   h = Math.imul(h ^ (h >>> 13), 1274126177)
@@ -55,16 +53,36 @@ function hash(a: number, b: number): number {
   return (h >>> 0) / 4294967296
 }
 
-function trail(x: number, head: number, len: number): string {
-  const glyphs: string[] = []
+// A column's glyphs, grouped by fade class: class -> y positions and glyphs.
+type Runs = Map<string, { ys: number[]; text: string }>
+
+function trail(runs: Runs, head: number, len: number): void {
+  // Glyphs of one fade class share a tag, to keep the scene short: the
+  // desktop app drops a scene whose markup grows too long.
   for (let i = 0; i < len; i++) {
-    const y = head - i * STEP
-    const fade = 1 - i / len
-    const cls = i === 0 ? 'h' : i < 3 ? 'n' : 't'
-    const op = (i === 0 ? 1 : fade * 0.85).toFixed(2)
-    glyphs.push(`<text x="${x}" y="${y}" class="${cls}" opacity="${op}">${pick()}</text>`)
+    const cls = i === 0 ? 'h' : i < 3 ? 'n' : ('abcd'[Math.min(3, Math.floor((i / len) * 4))] ?? 'd')
+    const run = runs.get(cls) ?? { ys: [], text: '' }
+    run.ys.push(head - i * STEP)
+    run.text += pick()
+    runs.set(cls, run)
   }
-  return glyphs.join('')
+}
+
+// How much each fade class shows, before the column's depth dims it.
+const FADE: Record<string, number> = { h: 1, n: 0.8, a: 0.65, b: 0.45, c: 0.28, d: 0.14 }
+
+// One <text> per class a column, each glyph placed by the x/y lists, instead
+// of one tag per glyph: far fewer nodes for the app to lay out and animate.
+// Fading is fill-opacity on the text, never opacity on a tag or group: opacity
+// makes the browser paint each one offscreen and blend it, every frame, which
+// halves the frame rate of the moving rain (measured: 30 fps against 60).
+function emit(runs: Runs, x: number, dim: number): string {
+  let out = ''
+  for (const [cls, { ys, text }] of runs) {
+    const alpha = ((FADE[cls] ?? 1) * dim).toFixed(2)
+    out += `<text class="${cls}" fill-opacity="${alpha}" x="${ys.map(() => x).join(' ')}" y="${ys.join(' ')}">${text}</text>`
+  }
+  return out
 }
 
 function buildScene(): string {
@@ -78,21 +96,32 @@ function buildScene(): string {
 
     // One or two trails a column, each wholly on screen so none shows a cut
     // tail when the column wraps from the bottom back to the top.
-    const len1 = 6 + Math.floor(rand() * 12)
+    const len1 = 5 + Math.floor(rand() * 9)
     const head1 = len1 * STEP + Math.floor(rand() * (H / 2 - len1 * STEP))
-    let body = trail(x, head1, len1)
+    const runs: Runs = new Map()
+    trail(runs, head1, len1)
     if (rand() < 0.55) {
-      const len2 = 6 + Math.floor(rand() * 12)
-      body += trail(x, head1 + H / 2, len2)
+      const len2 = 5 + Math.floor(rand() * 9)
+      trail(runs, head1 + H / 2, len2)
     }
-    columns.push(`<g font-size="${size}" opacity="${depth.toFixed(2)}">${body}</g>`)
+    // The column falls one screen height per loop; a copy one screen above it
+    // fills in from the top, so the loop seam is invisible. At rest (Reduce
+    // Motion) the copy sits off screen and the column shows as drawn.
+    const body = emit(runs, x, 0.55 + depth * 0.45)
+    const secs = (H / (30 + depth * 90)).toFixed(1) // far columns fall slower
+    columns.push(
+      `<g class="r" style="animation-duration:${secs}s" font-size="${size}">` +
+        `${body}<g transform="translate(0 -${H})">${body}</g></g>`,
+    )
   }
 
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice">` +
     `<style>` +
-    `text{font-family:ui-monospace,Menlo,monospace;text-anchor:middle}` +
-    `.h{fill:#eaffee}.n{fill:#7dff9e}.t{fill:#00c847}` +
+    `text{font-family:Menlo,'Hiragino Sans',monospace;text-anchor:middle}` +
+    `.r{animation:fall linear infinite}` +
+    `@keyframes fall{from{transform:translateY(0)}to{transform:translateY(${H}px)}}` +
+    `.h{fill:#eaffee}.n{fill:#7dff9e}.a,.b,.c,.d{fill:#00c847}` +
     `</style>` +
     `<!-- ground -->` +
     `<rect width="${W}" height="${H}" fill="#030a05"/>` +
@@ -151,7 +180,7 @@ const BASE: ThemeSetArgs = {
   colors: theme,
   overrideColorScheme: 'dark',
   // No blur: re-blurring a moving backdrop under every panel each frame is costly.
-  backdrop: { scene: 'matrix', glass: { blur: 0, tint: '#020703', opacity: 0.78 } },
+  backdrop: { scene: 'matrix', glass: { blur: 0, tint: '#020703', opacity: 0.3 } },
 }
 
 export const register: Register = on => {
@@ -179,12 +208,8 @@ export const register: Register = on => {
     if (e.surface !== 'desktop' && e.surface !== 'mobile') {
       return next(e)
     }
-    const { Shader, Svg } = $.ui.resolve(e)
+    const { Svg } = $.ui.resolve(e)
 
-    return (
-      <Shader module="./rain.ts">
-        <Svg source={SCENE} alt="Green code streams falling down a black screen" />
-      </Shader>
-    )
+    return <Svg source={SCENE} alt="Green code streams falling down a black screen" />
   })
 }
