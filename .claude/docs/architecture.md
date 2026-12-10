@@ -1,53 +1,53 @@
-# Kiến trúc matrix-rain
+# matrix-rain architecture
 
-## Luồng nạp plugin
+## Plugin loading flow
 
 ```
 claude plugin install
-  └─ .claude-plugin/plugin.json          (khai báo plugin)
+  └─ .claude-plugin/plugin.json          (plugin declaration)
        └─ hooks/hooks.json               { "modules": ["./register.tsx"] }
             └─ hooks/register.tsx        export register(on)
                  ├─ on('session.start')  → $.theme.set(...)
                  └─ on('ui.render', Backdrop) → <Svg source={SCENE} />
 ```
 
-## Các thành phần trong `register.tsx`
+## Parts of `register.tsx`
 
-### 1. Bảng màu
-`makeColors()` (từ `make-colors.js`) sinh theme chỉ có dark mode từ vài màu gốc: `roles` (accent, danger, success, warning, pro), các anchor `surface-0..3` và `text-*`, cùng màu git diff. Nếu helper báo vấn đề "Desktop won't paint", plugin hiện toast khi mở session.
+### 1. Palette
+`makeColors()` (from `make-colors.js`) builds a dark-only theme from a few seed colors: the `roles` (accent, danger, success, warning, pro), the `surface-0..3` and `text-*` anchors, and the git diff colors. If the helper reports a "Desktop won't paint" problem, the plugin shows it as a toast when a session opens.
 
-### 2. Scene mưa code
-Sinh một lần lúc nạp module (`SCENE = buildScene()`), là chuỗi SVG tĩnh 1600×1000, `preserveAspectRatio="xMidYMid slice"`.
+### 2. Code rain scene
+Built once when the module loads (`SCENE = buildScene()`): a static 1600×1000 SVG string with `preserveAspectRatio="xMidYMid slice"`.
 
-- Chia thành các cột rộng `COL = 32`, chữ cách nhau `STEP = 26`.
-- Mỗi cột có `depth` từ hàm `hash()`: cột xa thì nhỏ hơn, mờ hơn, rơi chậm hơn.
-- Mỗi cột có 1–2 "vệt" (`trail`), dài 5–13 ký tự, đặt hoàn toàn trong màn hình để không lộ đuôi bị cắt khi nối vòng.
-- Mỗi ký tự thuộc một class mờ: `h` (đầu vệt, sáng nhất), `n`, rồi `a`–`d` nhạt dần. `FADE` quy ra `fill-opacity`, nhân thêm theo `depth`.
-- `emit()` gộp các ký tự cùng class thành một `<text>` với danh sách `x`/`y` để giảm số node.
-- Animation: nhóm `.r` dùng `@keyframes fall` dịch xuống đúng `H` px mỗi vòng; một bản sao đặt cao hơn `H` lấp phần trên nên không thấy đường nối.
-- Seed LCG cố định (`20261202`), nên mọi session có cùng một cơn mưa.
-- Khi Reduce Motion bật, app bỏ animation và các cột đứng yên ở vị trí vẽ.
+- The screen is split into columns `COL = 32` wide, with glyphs `STEP = 26` apart.
+- Each column gets a `depth` from `hash()`: far columns are smaller, dimmer and slower.
+- Each column has 1–2 trails (`trail`), 5–13 glyphs long, placed wholly on screen so no cut tail shows when the column wraps.
+- Each glyph belongs to a fade class: `h` (trail head, brightest), `n`, then `a`–`d` fading out. `FADE` maps the class to `fill-opacity`, scaled by `depth`.
+- `emit()` merges glyphs of the same class into one `<text>` with `x`/`y` lists, to keep the node count low.
+- Animation: the `.r` group uses `@keyframes fall` to move down exactly `H` px per loop; a copy placed `H` above fills in from the top, so the seam is invisible.
+- A fixed LCG seed (`20261202`) makes every session draw the same rain.
+- With Reduce Motion on, the app strips the animation and the columns rest where they are drawn.
 
-### 3. Style tin nhắn (`STYLE`)
-Font code cho `Text`, `Heading`, `UserMessage`, `ToolUse`; khung viền xanh, bo góc nhỏ; tin nhắn người dùng có bóng phát sáng `#00ff6633`.
+### 3. Message style (`STYLE`)
+Code font for `Text`, `Heading`, `UserMessage` and `ToolUse`; green borders with small radii; user messages have a `#00ff6633` glow.
 
-### 4. Âm thanh (`SOUND`)
-- Ambience: drone sine `A1` và các nốt square cao rải rác.
-- Cues: `send` (E5→A5), `tool` (A6 ngắn), `done` (hợp âm rải A5–C6–E6).
-- Chỉ phát khi người dùng bật loa trên thanh tiêu đề session.
+### 4. Sound (`SOUND`)
+- Ambience: a sine drone on `A1` and scattered high square-wave notes.
+- Cues: `send` (E5→A5), `tool` (a short A6), `done` (an A5–C6–E6 arpeggio).
+- Plays only after the user turns on the speaker in the session title bar.
 
-### 5. Handler
-- **`session.start`**: gọi `$.theme.set({ ...BASE, style, sound })`. Nếu app từ chối, ghi log và lùi về `BASE` (màu + backdrop). Nếu theme không được vẽ, hiện lý do lên status.
-- **`ui.render` cho `Backdrop`**: chỉ trên surface `desktop`/`mobile`; trả về `<Svg source={SCENE} />`. Surface khác (terminal) chuyển tiếp bình thường.
+### 5. Handlers
+- **`session.start`**: calls `$.theme.set({ ...BASE, style, sound })`. If the app refuses, it logs and falls back to `BASE` (colors + backdrop). If the theme is not drawn, it shows the reason in the status.
+- **`ui.render` for `Backdrop`**: only on the `desktop`/`mobile` surfaces; returns `<Svg source={SCENE} />`. Other surfaces (the terminal) pass through.
 
-`BASE` ép `overrideColorScheme: 'dark'` và đặt `backdrop.glass` với `blur: 0`, tint `#020703`, opacity `0.3`.
+`BASE` forces `overrideColorScheme: 'dark'` and sets `backdrop.glass` to `blur: 0`, tint `#020703`, opacity `0.3`.
 
-## Quyết định thiết kế và lý do
+## Design decisions
 
-| Quyết định | Lý do |
+| Decision | Reason |
 | --- | --- |
-| CSS animation thay cho shader | Shader phải chờ GPU khởi động, nền đứng yên vài giây khi mở session. |
-| `fill-opacity` thay cho `opacity` | `opacity` trên nhóm buộc vẽ offscreen rồi trộn mỗi khung: đo được 30 FPS so với 60. |
-| Gộp chữ theo class vào một `<text>` | App bỏ scene nếu markup quá dài; ít node hơn cũng nhẹ hơn khi layout. |
-| `glass.blur: 0` | Làm mờ lại nền động dưới mỗi panel mỗi khung hình rất tốn. |
-| Seed cố định | Giao diện ổn định, giống nhau giữa các session. |
+| CSS animation instead of a shader | A shader waits for the GPU to start, so the backdrop stands still for a few seconds when a session opens. |
+| `fill-opacity` instead of `opacity` | `opacity` on a group forces an offscreen paint and blend every frame: measured 30 FPS against 60. |
+| Glyphs of one class merged into one `<text>` | The app drops a scene whose markup is too long; fewer nodes are also cheaper to lay out. |
+| `glass.blur: 0` | Re-blurring a moving backdrop under every panel each frame is costly. |
+| Fixed seed | A stable look, identical across sessions. |
