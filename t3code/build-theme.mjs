@@ -1,176 +1,96 @@
 import { writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { buildScene } from '../hooks/scene.js'
 
-const W = 1600
-const H = 1000
-const COL = 32
-const STEP = 26
-const GLYPHS = 'ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝ0123456789:=+*{}[]#$%01'
-const FADE = { h: 1, n: 0.8, a: 0.65, b: 0.45, c: 0.28, d: 0.14 }
 const CSS_MAX_LENGTH = 100000
 
-function createRandom(initialSeed) {
-  let seed = initialSeed
-  return () => {
-    seed = (seed * 1664525 + 1013904223) >>> 0
-    return seed / 4294967296
-  }
-}
-
-function hash(a, b) {
-  let h = (Math.imul(a | 0, 374761393) + Math.imul(b | 0, 668265263)) | 0
-  h = Math.imul(h ^ (h >>> 13), 1274126177)
-  h = h ^ (h >>> 16)
-  return (h >>> 0) / 4294967296
-}
-
-function fadeClass(index, length) {
-  if (index === 0) return 'h'
-  if (index < 3) return 'n'
-  return 'abcd'[Math.min(3, Math.floor((index / length) * 4))]
-}
-
-function addTrail(runs, head, length, pickGlyph) {
-  for (let i = 0; i < length; i++) {
-    const cls = fadeClass(i, length)
-    const run = runs.get(cls) ?? { ys: [], text: '' }
-    run.ys.push(head - i * STEP)
-    run.text += pickGlyph()
-    runs.set(cls, run)
-  }
-}
-
-function emitRuns(runs, x, dim) {
-  let out = ''
-  for (const [cls, { ys, text }] of runs) {
-    const alpha = (FADE[cls] * dim).toFixed(2)
-    out += `<text class="${cls}" fill-opacity="${alpha}" x="${ys.map(() => x).join(' ')}" y="${ys.join(' ')}">${text}</text>`
-  }
-  return out
-}
-
-export function buildScene() {
-  const random = createRandom(20261202)
-  const pickGlyph = () => GLYPHS[Math.floor(random() * GLYPHS.length)]
-  const columns = []
-  const columnCount = Math.floor(W / COL)
-
-  for (let c = 0; c < columnCount; c++) {
-    const x = c * COL + COL / 2
-    const depth = 0.35 + hash(c, 5) * 0.65
-    const size = Math.round(14 + depth * 8)
-    const length1 = 5 + Math.floor(random() * 9)
-    const head1 = length1 * STEP + Math.floor(random() * (H / 2 - length1 * STEP))
-    const runs = new Map()
-    addTrail(runs, head1, length1, pickGlyph)
-    if (random() < 0.55) {
-      addTrail(runs, head1 + H / 2, 5 + Math.floor(random() * 9), pickGlyph)
-    }
-    const body = emitRuns(runs, x, 0.55 + depth * 0.45)
-    const seconds = (H / (30 + depth * 90)).toFixed(1)
-    columns.push(
-      `<g class="r" style="animation-duration:${seconds}s" font-size="${size}">` +
-        `${body}<g transform="translate(0 -${H})">${body}</g></g>`,
-    )
-  }
-
-  return (
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice">` +
-    `<style>` +
-    `text{font-family:Menlo,'Hiragino Sans',monospace;text-anchor:middle}` +
-    `.r{animation:fall linear infinite}` +
-    `@keyframes fall{from{transform:translateY(0)}to{transform:translateY(${H}px)}}` +
-    `@media (prefers-reduced-motion:reduce){.r{animation:none}}` +
-    `.h{fill:#eaffee}.n{fill:#7dff9e}.a,.b,.c,.d{fill:#00c847}` +
-    `</style>` +
-    `<rect width="${W}" height="${H}" fill="#030a05"/>` +
-    columns.join('') +
-    `</svg>`
-  )
-}
+export { buildScene }
 
 export const COLORS = {
-  canvas: '#030805',
-  chrome: '#030805',
-  toolbar: '#06100a',
-  toolbarForeground: '#c9ffd4',
-  toolbarBorder: '#1f5a2e',
-  toolbarControl: '#0c2013',
-  toolbarControlForeground: '#8fe6a2',
-  toolbarControlHover: '#0e2416',
-  surface: '#06100a',
-  surfaceRaised: '#0c2013',
-  surfaceOverlay: '#0e2416',
-  text: '#c9ffd4',
-  textMuted: '#8fe6a2',
-  border: '#1f5a2e',
-  input: '#0c2013',
-  focus: '#00ff66',
-  accent: '#00ff66',
-  accentForeground: '#021006',
-  secondary: '#0c2013',
-  secondaryForeground: '#c9ffd4',
-  muted: '#0c2013',
-  mutedForeground: '#5fb874',
-  placeholder: '#3f8a52',
-  secondaryLabel: '#8fe6a2',
-  iconMuted: '#5fb874',
-  error: '#ff4d5e',
-  errorForeground: '#ffe5e8',
-  errorSurface: '#2a0a0f',
-  warning: '#e6c229',
-  warningForeground: '#1a1400',
-  warningSurface: '#241e05',
-  update: '#2ee6c8',
-  updateForeground: '#02130f',
-  updateSurface: '#06201b',
-  accentSurface: '#0a2a14',
-  accentSurfaceForeground: '#7dff9e',
-  messageSurface: '#0a1f10',
-  messageForeground: '#eaffee',
-  messageAction: '#0c2013',
-  messageActionForeground: '#7dff9e',
-  messageActionHover: '#123a1e',
-  codeBackground: '#020703',
+  canvas: '#0b0709',
+  chrome: '#0b0709',
+  toolbar: '#120b0d',
+  toolbarForeground: '#f3e9dc',
+  toolbarBorder: '#3a1820',
+  toolbarControl: '#1a1013',
+  toolbarControlForeground: '#d2c3b3',
+  toolbarControlHover: '#24151a',
+  surface: '#120b0d',
+  surfaceRaised: '#1a1013',
+  surfaceOverlay: '#1e1316',
+  text: '#f3e9dc',
+  textMuted: '#d2c3b3',
+  border: '#3a1820',
+  input: '#1a1013',
+  focus: '#ff3355',
+  accent: '#ff3355',
+  accentForeground: '#14040a',
+  secondary: '#1a1013',
+  secondaryForeground: '#f3e9dc',
+  muted: '#1a1013',
+  mutedForeground: '#a08f84',
+  placeholder: '#7d6c63',
+  secondaryLabel: '#d2c3b3',
+  iconMuted: '#a08f84',
+  error: '#ff5a3c',
+  errorForeground: '#ffe9e3',
+  errorSurface: '#2a0d08',
+  warning: '#f0b429',
+  warningForeground: '#1a1200',
+  warningSurface: '#261c05',
+  update: '#3dff8a',
+  updateForeground: '#02140a',
+  updateSurface: '#06200f',
+  accentSurface: '#2a0a12',
+  accentSurfaceForeground: '#ff8a9c',
+  messageSurface: '#1c0b10',
+  messageForeground: '#fff1f3',
+  messageAction: '#1a1013',
+  messageActionForeground: '#ff8a9c',
+  messageActionHover: '#2a1419',
+  codeBackground: '#070305',
   codeForeground: '#7dff9e',
-  searchMatchBackground: '#1f5a2e',
-  searchMatchForeground: '#eaffee',
-  searchMatchActiveBackground: '#00ff66',
-  searchMatchActiveForeground: '#021006',
-  sidebar: '#030805',
-  sidebarForeground: '#c9ffd4',
-  sidebarMutedForeground: '#5fb874',
-  sidebarControlSurface: '#0c2013',
-  sidebarRowHover: '#0a1a0f',
-  sidebarRowActive: '#0e2416',
-  sidebarRowSelected: '#0e2416',
-  sidebarBorder: '#123a1e',
-  terminalBackground: '#020703',
+  searchMatchBackground: '#5a1d2a',
+  searchMatchForeground: '#fff1f3',
+  searchMatchActiveBackground: '#ff3355',
+  searchMatchActiveForeground: '#14040a',
+  sidebar: '#0b0709',
+  sidebarForeground: '#f3e9dc',
+  sidebarMutedForeground: '#a08f84',
+  sidebarControlSurface: '#1a1013',
+  sidebarRowHover: '#170d10',
+  sidebarRowActive: '#24121a',
+  sidebarRowSelected: '#24121a',
+  sidebarBorder: '#2a1419',
+  terminalBackground: '#070305',
   terminalForeground: '#7dff9e',
-  terminalCursor: '#00ff66',
-  terminalSelection: '#1f5a2e',
-  terminalScrollbar: '#1f5a2e',
-  terminalScrollbarHover: '#2f8a46',
+  terminalCursor: '#ff3355',
+  terminalSelection: '#5a1d2a',
+  terminalScrollbar: '#3a1820',
+  terminalScrollbarHover: '#6b2330',
 }
 
 function buildCss(sceneDataUri) {
-  const mono = `Menlo, ui-monospace, 'SF Mono', monospace`
+  const mono = `'JetBrains Mono', 'JetBrainsMono Nerd Font', Menlo, ui-monospace, monospace`
+  const chamfer = 'polygon(12px 0,100% 0,100% calc(100% - 12px),calc(100% - 12px) 100%,0 100%,0 12px)'
+  const cutEdge = (dir, color, width, corner) => `linear-gradient(${dir},transparent 50%,${color} 50%,${color} calc(50% + ${width}px),transparent calc(50% + ${width}px)) ${corner}/12px 12px no-repeat border-box`
   return [
-    `[data-workspace-area="conversation"]{background:linear-gradient(rgba(3,8,5,.62),rgba(3,8,5,.62)),url("${sceneDataUri}") center/cover no-repeat,#030a05 !important}`,
+    `[data-workspace-area="conversation"]{background:linear-gradient(rgba(11,7,9,.3),rgba(11,7,9,.3)),url("${sceneDataUri}") center/cover no-repeat,#0b0609 !important}`,
     `.messages-timeline-scroll{background:transparent !important}`,
-    `.chat-markdown,.composer-tiptap,[data-user-message-bubble],[data-chat-header]{font-family:${mono} !important}`,
-    `.chat-markdown{font-size:14px;line-height:22px;color:#c9ffd4}`,
-    `.chat-markdown h1,.chat-markdown h2,.chat-markdown h3,.chat-markdown h4{color:#7dff9e !important;font-weight:700}`,
-    `.chat-markdown a{color:#00ff66 !important}`,
-    `[data-user-message-bubble]{background:#0a1f10 !important;color:#eaffee !important;border:1px solid #00ff66 !important;border-radius:4px !important;box-shadow:0 0 12px #00ff6633 !important}`,
-    `[data-message-role="assistant"] .chat-markdown{background:rgba(6,16,10,.82);border:1px solid #1f5a2e;border-radius:4px;padding:14px}`,
-    `.chat-markdown-codeblock{border:1px solid #1f5a2e !important;border-radius:3px !important}`,
-    `[data-slot="composer-host"]{background:rgba(6,16,10,.9) !important;border:1px solid #1f5a2e !important;border-radius:4px !important}`,
-    `[data-slot="composer-host"]:focus-within{border-color:#00ff66 !important;box-shadow:0 0 10px #00ff6633 !important}`,
-    `::selection{background:#00ff6655;color:#eaffee}`,
-    `::-webkit-scrollbar-thumb{background:#1f5a2e;border-radius:4px}`,
-    `::-webkit-scrollbar-thumb:hover{background:#2f8a46}`,
-    `[data-slot="scroll-area-thumb"]{background:#1f5a2e !important}`,
+    `.chat-markdown,.chat-markdown *,.composer-tiptap,.composer-tiptap *,[data-user-message-bubble],[data-user-message-bubble] *,[data-chat-header],[data-timeline-row-kind]{font-family:${mono} !important;font-variant-ligatures:contextual}`,
+    `.chat-markdown{font-size:16px;line-height:25px;color:#f3e9dc}`,
+    `.chat-markdown h1,.chat-markdown h2,.chat-markdown h3,.chat-markdown h4{color:#ff5c74 !important;font-weight:700;letter-spacing:1px}`,
+    `.chat-markdown a{color:#ff6b81 !important}`,
+    `.chat-markdown code{color:#7dff9e}`,
+    `[data-user-message-bubble]{background:#1c0b10 !important;color:#fff1f3 !important;border:1px solid #ff3355 !important;border-right-width:3px !important;border-radius:0 !important;box-shadow:0 0 14px #ff335540 !important}`,
+    `[data-message-role="assistant"] .chat-markdown{background:${cutEdge('to bottom right', '#ff3355', 2, 'top left')},${cutEdge('to top left', '#5a1d2a', 1, 'bottom right')},rgba(15,9,11,.94);border:1px solid #5a1d2a;border-left:3px solid #ff3355;clip-path:${chamfer};padding:16px}`,
+    `.chat-markdown-codeblock{border:1px solid #3a1820 !important;border-radius:0 !important}`,
+    `[data-slot="composer-host"]{background:rgba(18,11,13,.92) !important;border:1px solid #3a1820 !important;border-radius:2px !important}`,
+    `[data-slot="composer-host"]:focus-within{border-color:#ff3355 !important;box-shadow:0 0 12px #ff335540 !important}`,
+    `::selection{background:#ff335555;color:#fff1f3}`,
+    `::-webkit-scrollbar-thumb{background:#3a1820;border-radius:2px}`,
+    `::-webkit-scrollbar-thumb:hover{background:#6b2330}`,
+    `[data-slot="scroll-area-thumb"]{background:#3a1820 !important}`,
   ].join('\n')
 }
 
@@ -179,9 +99,9 @@ export function buildTheme() {
   const sceneDataUri = `data:image/svg+xml;base64,${Buffer.from(scene, 'utf8').toString('base64')}`
   const css = buildCss(sceneDataUri)
   if (css.length > CSS_MAX_LENGTH) {
-    throw new Error(`Theme CSS is ${css.length} characters; T3 Code allows ${CSS_MAX_LENGTH}. Raise COL or shorten trails.`)
+    throw new Error(`Theme CSS is ${css.length} characters; T3 Code allows ${CSS_MAX_LENGTH}. Raise COL in hooks/scene.js or shorten trails.`)
   }
-  return { name: 'Matrix rain', appearance: 'dark', version: 1, accent: COLORS.accent, canvas: COLORS.canvas, colors: COLORS, css }
+  return { name: 'Matrix Ronin', appearance: 'dark', version: 1, accent: COLORS.accent, canvas: COLORS.canvas, colors: COLORS, css }
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

@@ -1,186 +1,117 @@
-import type { Register, ThemeSetArgs, ThemeSound } from 'claude-code'
+import type { Register, ThemeMessageRule, ThemeSetArgs, ThemeSound } from 'claude-code'
+
+type Hex = `#${string}`
 
 import { makeColors } from './make-colors.js'
-
-// ---------- Colors: phosphor green on near-black, dark mode only ----------
+import { buildScene } from './scene.js'
 
 const { theme, problems } = makeColors({
-  label: 'Matrix rain',
+  label: 'Matrix Ronin',
   only: 'dark',
-  roles: { accent: '#00ff66', danger: '#ff4d5e', success: '#39ff14', warning: '#e6c229', pro: '#2ee6c8' },
+  roles: { accent: '#ff3355', danger: '#ff5a3c', success: '#3dff8a', warning: '#f0b429', pro: '#38d9ff' },
   dark: {
     gray: {
       anchors: {
-        'surface-0': '#030805',
-        'surface-1': '#06100a',
-        'surface-2': '#0c2013',
-        'surface-3': '#0e2416',
-        'text-primary': '#c9ffd4',
-        'text-secondary': '#8fe6a2',
-        'text-muted': '#5fb874',
+        'surface-0': '#0b0709',
+        'surface-1': '#120b0d',
+        'surface-2': '#1a1013',
+        'surface-3': '#1e1316',
+        'text-primary': '#f3e9dc',
+        'text-secondary': '#d2c3b3',
+        'text-muted': '#a08f84',
       },
     },
-    git: { added: '#39ff14', removed: '#ff4d5e', modified: '#e6c229' },
+    git: { added: '#3dff8a', removed: '#ff3355', modified: '#f0b429' },
   },
 })
 
-// ---------- Scene ----------
-// The rain is plain CSS animation inside the SVG: each glyph column slides
-// down at its own speed and wraps. No shader, so it moves from the first frame
-// with no wait for a GPU pass to start. Under Reduce Motion the app strips the
-// animation and the columns rest where they are drawn.
-
-const W = 1600
-const H = 1000
-const COL = 32 // column width
-const STEP = 26 // glyph spacing in a column
-// Half-width katakana, digits and a few symbols. No <, > or &, which the SVG would need escaped.
-const GLYPHS = 'ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝ0123456789:=+*{}[]#$%01'
-
-// A fixed seed, so every session draws the same rain.
-let seed = 20261202
-const rand = (): number => {
-  seed = (seed * 1664525 + 1013904223) >>> 0
-  return seed / 4294967296
-}
-const pick = (): string => GLYPHS[Math.floor(rand() * GLYPHS.length)] ?? '0'
-
-// A small integer hash: each column's depth (size, brightness, speed).
-function hash(a: number, b: number): number {
-  let h = (Math.imul(a | 0, 374761393) + Math.imul(b | 0, 668265263)) | 0
-  h = Math.imul(h ^ (h >>> 13), 1274126177)
-  h = h ^ (h >>> 16)
-  return (h >>> 0) / 4294967296
-}
-
-// A column's glyphs, grouped by fade class: class -> y positions and glyphs.
-type Runs = Map<string, { ys: number[]; text: string }>
-
-function trail(runs: Runs, head: number, len: number): void {
-  // Glyphs of one fade class share a tag, to keep the scene short: the
-  // desktop app drops a scene whose markup grows too long.
-  for (let i = 0; i < len; i++) {
-    const cls = i === 0 ? 'h' : i < 3 ? 'n' : ('abcd'[Math.min(3, Math.floor((i / len) * 4))] ?? 'd')
-    const run = runs.get(cls) ?? { ys: [], text: '' }
-    run.ys.push(head - i * STEP)
-    run.text += pick()
-    runs.set(cls, run)
-  }
-}
-
-// How much each fade class shows, before the column's depth dims it.
-const FADE: Record<string, number> = { h: 1, n: 0.8, a: 0.65, b: 0.45, c: 0.28, d: 0.14 }
-
-// One <text> per class a column, each glyph placed by the x/y lists, instead
-// of one tag per glyph: far fewer nodes for the app to lay out and animate.
-// Fading is fill-opacity on the text, never opacity on a tag or group: opacity
-// makes the browser paint each one offscreen and blend it, every frame, which
-// halves the frame rate of the moving rain (measured: 30 fps against 60).
-function emit(runs: Runs, x: number, dim: number): string {
-  let out = ''
-  for (const [cls, { ys, text }] of runs) {
-    const alpha = ((FADE[cls] ?? 1) * dim).toFixed(2)
-    out += `<text class="${cls}" fill-opacity="${alpha}" x="${ys.map(() => x).join(' ')}" y="${ys.join(' ')}">${text}</text>`
-  }
-  return out
-}
-
-function buildScene(): string {
-  const columns: string[] = []
-  const cols = Math.floor(W / COL)
-
-  for (let c = 0; c < cols; c++) {
-    const x = c * COL + COL / 2
-    const depth = 0.35 + hash(c, 5) * 0.65 // far columns are dimmer, smaller, slower
-    const size = Math.round(14 + depth * 8)
-
-    // One or two trails a column, each wholly on screen so none shows a cut
-    // tail when the column wraps from the bottom back to the top.
-    const len1 = 5 + Math.floor(rand() * 9)
-    const head1 = len1 * STEP + Math.floor(rand() * (H / 2 - len1 * STEP))
-    const runs: Runs = new Map()
-    trail(runs, head1, len1)
-    if (rand() < 0.55) {
-      const len2 = 5 + Math.floor(rand() * 9)
-      trail(runs, head1 + H / 2, len2)
-    }
-    // The column falls one screen height per loop; a copy one screen above it
-    // fills in from the top, so the loop seam is invisible. At rest (Reduce
-    // Motion) the copy sits off screen and the column shows as drawn.
-    const body = emit(runs, x, 0.55 + depth * 0.45)
-    const secs = (H / (30 + depth * 90)).toFixed(1) // far columns fall slower
-    columns.push(
-      `<g class="r" style="animation-duration:${secs}s" font-size="${size}">` +
-        `${body}<g transform="translate(0 -${H})">${body}</g></g>`,
-    )
-  }
-
-  return (
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice">` +
-    `<style>` +
-    `text{font-family:Menlo,'Hiragino Sans',monospace;text-anchor:middle}` +
-    `.r{animation:fall linear infinite}` +
-    `@keyframes fall{from{transform:translateY(0)}to{transform:translateY(${H}px)}}` +
-    `.h{fill:#eaffee}.n{fill:#7dff9e}.a,.b,.c,.d{fill:#00c847}` +
-    `</style>` +
-    `<!-- ground -->` +
-    `<rect width="${W}" height="${H}" fill="#030a05"/>` +
-    `<!-- rain -->` +
-    columns.join('') +
-    `</svg>`
-  )
-}
-
 const SCENE = buildScene()
 
-// ---------- Messages: terminal-like boxes ----------
+const BLADE: Hex = '#ff3355'
+const INK_PANEL: Hex = '#0f090b'
+const USER_PANEL: Hex = '#1c0b10'
 
-const panel = '#06100a'
+const chamferLeft = (edge: Hex, inner: Hex): ThemeMessageRule['fill'] => ({
+  vector: {
+    viewBox: 96,
+    slice: 18,
+    paths: [
+      { d: 'M14 0H96V82L82 96H0V14Z', color: edge },
+      { d: 'M1 14.4L14.4 1H95V81.6L81.6 95H1Z', color: inner },
+      { d: 'M0 9L9 0H12L0 12Z', color: BLADE },
+    ],
+  },
+})
+
+const chamferRight = (edge: Hex, inner: Hex): ThemeMessageRule['fill'] => ({
+  vector: {
+    viewBox: 96,
+    slice: 18,
+    paths: [
+      { d: 'M0 0H82L96 14V96H14L0 82Z', color: edge },
+      { d: 'M1 1H81.6L95 14.4V95H14.4L1 81.6Z', color: inner },
+      { d: 'M84 0H87L96 9V12Z', color: '#fff1f3' },
+    ],
+  },
+})
+
 const STYLE: ThemeSetArgs['style'] = {
   Text: { fontFamily: ['code'], fontSize: 14, lineHeight: 22 },
-  Heading: { fontFamily: ['code'], color: '#7dff9e', fontWeight: 'bold' },
+  Heading: { fontFamily: ['code'], color: '#ff5c74', fontWeight: 'bold', letterSpacing: 1 },
   UserMessage: {
     fontFamily: ['code'],
-    color: '#eaffee',
-    backgroundColor: '#0a1f10',
-    borderColor: '#00ff66',
-    borderWidth: 1,
-    radius: 4,
-    padding: 12,
-    shadow: { x: 0, y: 0, blur: 12, color: '#00ff6633' },
+    color: '#fff1f3',
+    backgroundColor: USER_PANEL,
+    fill: chamferRight(BLADE, USER_PANEL),
+    padding: 14,
+    shadow: { x: 0, y: 0, blur: 14, color: '#ff335540' },
   },
   AssistantMessage: {
-    color: '#c9ffd4',
-    backgroundColor: panel,
-    borderColor: '#1f5a2e',
-    borderWidth: 1,
-    radius: 4,
-    padding: 14,
+    color: '#f3e9dc',
+    backgroundColor: INK_PANEL,
+    fill: chamferLeft('#5a1d2a', INK_PANEL),
+    padding: 16,
   },
-  ToolUse: { color: '#7dff9e', fontFamily: ['code'], backgroundColor: panel, borderColor: '#1f5a2e', radius: 3, paddingX: 8 },
+  ToolUse: { color: '#ff8a9c', fontFamily: ['code'], backgroundColor: '#120b0d', borderColor: '#3a1820', borderWidth: 1, radius: 2, paddingX: 8 },
 }
 
-// ---------- Sound: soft hum and short terminal beeps ----------
+const IN_SCALE = ['D5', 'Eb5', 'G5', 'A5', 'Bb5', 'D6']
 
 const SOUND: ThemeSound = {
   ambience: {
+    reverb: 0.5,
     layers: [
-      { wave: 'sine', notes: ['A1'], drone: true, gain: 0.06 },
-      { wave: 'square', notes: ['C6', 'E6', 'G6', 'A6'], scatter: 0.4, gain: 0.02 },
+      { wave: 'pink', drone: true, gain: 0.04, filter: { type: 'lowpass', hz: 350, to: 900 } },
+      { wave: 'sine', notes: ['D2', 'A2'], drone: true, gain: 0.04 },
+      { wave: 'bell', notes: IN_SCALE, scatter: 0.18, gain: 0.035, release: 2.5 },
+      { wave: 'square', notes: ['C7', 'E7', 'G7'], scatter: 0.25, gain: 0.008, release: 0.05 },
     ],
   },
   cues: {
-    send: { layers: [{ wave: 'square', notes: ['E5', 'A5'], step: 0.05, gain: 0.08 }] },
-    tool: { layers: [{ wave: 'square', notes: ['A6'], gain: 0.03 }] },
-    done: { layers: [{ wave: 'triangle', notes: ['A5', 'C6', 'E6'], step: 0.07, gain: 0.1 }] },
+    send: {
+      layers: [
+        { wave: 'white', gain: 0.06, attack: 0.01, release: 0.35, filter: { type: 'bandpass', hz: 2500, to: 9000 } },
+        { wave: 'bell', notes: ['A6'], gain: 0.05, release: 0.8 },
+      ],
+    },
+    tool: { layers: [{ wave: 'square', notes: ['D6'], gain: 0.025, release: 0.05 }] },
+    done: { layers: [{ wave: 'bell', notes: ['D5', 'G5', 'A5', 'D6'], step: 0.09, gain: 0.08, release: 1.2 }] },
+    ask: { layers: [{ wave: 'bell', notes: ['A5', 'Eb6'], step: 0.12, gain: 0.06 }] },
+    error: { layers: [{ wave: 'triangle', notes: ['Eb4', 'D4'], step: 0.12, gain: 0.08 }] },
+    compact: {
+      layers: [
+        { wave: 'brown', gain: 0.12, attack: 0.005, release: 0.5, filter: { type: 'lowpass', hz: 200 } },
+        { wave: 'sine', notes: ['D2'], glide: -5, gain: 0.1, release: 0.5 },
+      ],
+    },
+    click: { layers: [{ wave: 'bell', notes: IN_SCALE, gain: 0.05, release: 1 }] },
   },
 }
 
 const BASE: ThemeSetArgs = {
   colors: theme,
   overrideColorScheme: 'dark',
-  // No blur: re-blurring a moving backdrop under every panel each frame is costly.
-  backdrop: { scene: 'matrix', glass: { blur: 0, tint: '#020703', opacity: 0.3 } },
+  backdrop: { scene: 'matrix-ronin', glass: { blur: 0, tint: '#070305', opacity: 0.35 } },
 }
 
 export const register: Register = on => {
@@ -210,6 +141,6 @@ export const register: Register = on => {
     }
     const { Svg } = $.ui.resolve(e)
 
-    return <Svg source={SCENE} alt="Green code streams falling down a black screen" />
+    return <Svg source={SCENE} alt="Red and green code rain on dark ink, darker behind the chat" />
   })
 }
